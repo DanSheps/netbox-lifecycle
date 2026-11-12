@@ -57,6 +57,7 @@ Tracker = "https://github.com/dansheps/netbox-lifecycle/issues"
 exclude = ["netbox_lifecycle.tests"]
 
 [tool.black]
+line-length = 120
 skip-string-normalization = 1
 extend-exclude = '''
 /(
