@@ -270,13 +270,9 @@ class SupportContractAssignmentStatusTest(TestCase):
         self.assertIn('(deleted)', str(assignment))
 
     def test_end_date_prefers_override_when_contract_deleted(self):
-        assignment = SupportContractAssignment.objects.create(
-            end=datetime.now(tz=timezone.utc).date() + timedelta(days=30),
-        )
-        self.assertEqual(
-            assignment.end_date,
-            datetime.now(tz=timezone.utc).date() + timedelta(days=30),
-        )
+        end = datetime.now(tz=timezone.utc).date() + timedelta(days=30)
+        assignment = SupportContractAssignment.objects.create(end=end)
+        self.assertEqual(assignment.end_date, end)
 
 
 class LicenseAssignmentVMTestCase(TestCase):
