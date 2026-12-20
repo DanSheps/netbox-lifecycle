@@ -10,6 +10,7 @@ __all__ = (
     'SupportContractPanel',
     'SupportContractDatesPanel',
     'SupportContractAssignmentPanel',
+    'SupportContractAssignmentAssetPanel',
     'SupportContractAssignmentDevicePanel',
     'SupportContractAssignmentVMPanel',
     'SupportContractAssignmentLicensePanel',
@@ -45,6 +46,15 @@ class SupportContractAssignmentPanel(panels.ObjectAttributesPanel):
     sku = attrs.RelatedObjectAttr('sku', linkify=True)
     end = attrs.DateTimeAttr('end', spec='date')
     description = attrs.TextAttr('description')
+
+
+class SupportContractAssignmentAssetPanel(panels.ObjectAttributesPanel):
+    title = _('Asset Assignment')
+
+    asset = attrs.RelatedObjectAttr('asset', linkify=True)
+
+    def should_render(self, context):
+        return context['object'].asset_id is not None
 
 
 class SupportContractAssignmentDevicePanel(panels.ObjectAttributesPanel):

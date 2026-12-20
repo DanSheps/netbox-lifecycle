@@ -4,6 +4,7 @@ from netbox.forms import NetBoxModelImportForm
 from utilities.forms.fields import CSVModelChoiceField
 from virtualization.models import VirtualMachine
 
+from netbox_lifecycle.utilities.inventory import get_asset_model
 from netbox_lifecycle.models import (
     HardwareLifecycle,
     License,
@@ -108,6 +109,14 @@ class SupportContractAssignmentImportForm(NetBoxModelImportForm):
         to_field_name='id',
         help_text=_('License assignment ID'),
     )
+    if get_asset_model() is not None:
+        asset = CSVModelChoiceField(
+            label=_('Asset'),
+            queryset=get_asset_model().objects.all(),
+            required=False,
+            to_field_name='id',
+            help_text=_('Inventory asset ID'),
+        )
 
     class Meta:
         model = SupportContractAssignment
@@ -123,6 +132,12 @@ class SupportContractAssignmentImportForm(NetBoxModelImportForm):
             'comments',
             'tags',
         )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if 'asset' in cleaned_data:
+            self.instance.asset = cleaned_data['asset']
+        return cleaned_data
 
 
 class LicenseImportForm(NetBoxModelImportForm):

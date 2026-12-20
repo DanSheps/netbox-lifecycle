@@ -5,7 +5,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 from django.forms import DateField
 from django.utils.translation import gettext as _
+from netbox.context import current_request
 from netbox.forms import NetBoxModelFilterSetForm
+from utilities.forms import restrict_form_fields
 from utilities.forms.fields import (
     DynamicModelMultipleChoiceField,
     TagFilterField,
@@ -14,6 +16,7 @@ from utilities.forms.rendering import FieldSet
 from utilities.forms.widgets import APISelectMultiple, DatePicker
 from virtualization.models import VirtualMachine
 
+from netbox_lifecycle.utilities.inventory import get_asset_model
 from netbox_lifecycle.models import (
     HardwareLifecycle,
     License,
@@ -132,17 +135,25 @@ class LicenseFilterForm(NetBoxModelFilterSetForm):
 
 class SupportContractAssignmentFilterForm(NetBoxModelFilterSetForm):
     model = SupportContractAssignment
+    assignment_fields = ('contract_id', 'device_id', 'module_id', 'virtual_machine_id', 'license_id', 'device_status')
+    if get_asset_model() is not None:
+        asset_id = DynamicModelMultipleChoiceField(
+            queryset=get_asset_model().objects.all(),
+            required=False,
+            selector=True,
+            label=_('Assets'),
+        )
+        applicable_device_id = DynamicModelMultipleChoiceField(
+            queryset=Device.objects.all(),
+            required=False,
+            selector=True,
+            label=_('Devices (including linked assets)'),
+        )
+        assignment_fields += ('asset_id', 'applicable_device_id')
+
     fieldsets = (
         FieldSet('q', 'filter_id', 'tag'),
-        FieldSet(
-            'contract_id',
-            'device_id',
-            'module_id',
-            'virtual_machine_id',
-            'license_id',
-            'device_status',
-            name='Assignment',
-        ),
+        FieldSet(*assignment_fields, name=_('Assignment')),
     )
     contract_id = DynamicModelMultipleChoiceField(
         queryset=SupportContract.objects.all(),
@@ -177,6 +188,11 @@ class SupportContractAssignmentFilterForm(NetBoxModelFilterSetForm):
         label=_('Status'), choices=DeviceStatusChoices, required=False
     )
     tag = TagFilterField(model)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'asset_id' in self.fields and (request := current_request.get()):
+            restrict_form_fields(self, request.user)
 
 
 class LicenseAssignmentFilterForm(NetBoxModelFilterSetForm):

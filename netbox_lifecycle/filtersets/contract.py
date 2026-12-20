@@ -5,11 +5,13 @@ from dcim.models import Device, Manufacturer, Module, DeviceType
 from django.db.models import Q
 from django.utils.translation import gettext as _
 from netbox.filtersets import NetBoxModelFilterSet
+from utilities.filters import MultiValueBigNumberFilter
 from utilities.filtersets import register_filterset
 from virtualization.models import VirtualMachine
 
 from netbox_lifecycle import constants
 from netbox_lifecycle.choices import ContractStatusChoices
+from netbox_lifecycle.utilities.inventory import get_asset_model, visible_assets
 from netbox_lifecycle.models import (
     License,
     SupportContract,
@@ -144,6 +146,13 @@ class SupportContractAssignmentFilterSet(NetBoxModelFilterSet):
         queryset=Device.objects.all(),
         label=_('Device (ID)'),
     )
+    if get_asset_model() is not None:
+        asset_id = MultiValueBigNumberFilter(label=_('Asset (ID)'))
+        applicable_device_id = MultiValueBigNumberFilter(
+            method='filter_applicable_device',
+            label=_('Device including linked asset (ID)'),
+            help_text=_('Include assignments to the device and its current Inventory asset.'),
+        )
     device = django_filters.ModelMultipleChoiceFilter(
         field_name='device__name',
         queryset=Device.objects.all(),
@@ -226,7 +235,41 @@ class SupportContractAssignmentFilterSet(NetBoxModelFilterSet):
             | Q(license__virtual_machine__name__icontains=value)
             | Q(license__license__name__icontains=value)
         )
+        if get_asset_model() is not None:
+            assets = visible_assets(getattr(self.request, 'user', None)).filter(
+                Q(serial__icontains=value) | Q(asset_tag__icontains=value) | Q(name__icontains=value)
+            )
+            qs_filter |= Q(asset_id__in=assets.values('pk'))
         return queryset.filter(qs_filter).distinct()
+
+    @staticmethod
+    def unavailable_inventory_filter(params):
+        if get_asset_model() is None:
+            for key in params:
+                if key.split('__', 1)[0] in ('asset_id', 'applicable_device_id'):
+                    return key
+        return None
+
+    def filter_queryset(self, queryset):
+        # A saved Inventory filter must not expand to all direct assignments.
+        if self.unavailable_inventory_filter(self.data):
+            return queryset.none()
+        queryset = super().filter_queryset(queryset)
+        # Use the same contract visibility for direct and combined device lookups.
+        if (
+            get_asset_model() is not None
+            and self.request is not None
+            and (self.form.cleaned_data.get('device_id') or self.form.cleaned_data.get('applicable_device_id'))
+        ):
+            queryset = queryset.filter(contract_id__in=SupportContract.objects.restrict(self.request.user, 'view'))
+        return queryset
+
+    def filter_applicable_device(self, queryset, name, value):
+        user = getattr(self.request, 'user', None)
+        device_ids = Device.objects.restrict(user, 'view').filter(pk__in=value).values('pk')
+        # Resolve the current link when the query runs. No copy of the assignment is needed.
+        linked_assets = visible_assets(user).filter(device_id__in=device_ids)
+        return queryset.filter(Q(device_id__in=device_ids) | Q(asset_id__in=linked_assets))
 
     def filter_status(self, queryset, name, value):
         today = timezone.now().date()

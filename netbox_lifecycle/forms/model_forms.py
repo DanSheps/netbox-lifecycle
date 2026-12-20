@@ -9,6 +9,7 @@ from utilities.forms.rendering import FieldSet, TabbedGroups
 from utilities.forms.widgets import DatePicker
 from virtualization.models import VirtualMachine
 
+from netbox_lifecycle.utilities.inventory import get_asset_model
 from netbox_lifecycle.models import (
     HardwareLifecycle,
     License,
@@ -125,16 +126,23 @@ class SupportContractAssignmentForm(NetBoxModelForm):
         label=_('License Assignment'),
     )
 
+    assignment_tabs = (
+        FieldSet('device', 'module', name=_('Hardware')),
+        FieldSet('virtual_machine', name=_('Virtual Machine')),
+        FieldSet('license', name=_('License')),
+    )
+    if get_asset_model() is not None:
+        asset = DynamicModelChoiceField(
+            queryset=get_asset_model().objects.all(),
+            required=False,
+            selector=True,
+            label=_('Asset'),
+        )
+        assignment_tabs += (FieldSet('asset', name=_('Asset')),)
+
     fieldsets = (
         FieldSet('contract', 'sku', name=_('Contract')),
-        FieldSet(
-            TabbedGroups(
-                FieldSet('device', 'module', name=_('Hardware')),
-                FieldSet('virtual_machine', name=_('Virtual Machine')),
-                FieldSet('license', name=_('License')),
-            ),
-            name=_('Assignment'),
-        ),
+        FieldSet(TabbedGroups(*assignment_tabs), name=_('Assignment')),
         FieldSet('end', name=_('Dates')),
         FieldSet('description', 'comments', 'tags', name=_('Other')),
     )
@@ -157,8 +165,20 @@ class SupportContractAssignmentForm(NetBoxModelForm):
             'end': DatePicker(),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'asset' in self.fields:
+            # NetBox uses initial values to select the active assignment tab.
+            if self.is_bound:
+                self.initial['asset'] = self.data.get(self.add_prefix('asset'))
+            elif self.instance.asset_id:
+                self.initial['asset'] = self.instance.asset_id
+
     def clean(self):
         super().clean()
+
+        if 'asset' in self.cleaned_data:
+            self.instance.asset = self.cleaned_data['asset']
 
         device = self.cleaned_data.get('device')
         module = self.cleaned_data.get('module')
@@ -179,15 +199,6 @@ class SupportContractAssignmentForm(NetBoxModelForm):
                         'Module can only be assigned with a device, not a virtual machine'
                     )
                 }
-            )
-
-        has_hardware = device or module or virtual_machine
-        has_license = license_assignment
-
-        # Must select at least one assignment target
-        if not has_hardware and not has_license:
-            raise forms.ValidationError(
-                _('Select a device, module, virtual machine, or license assignment')
             )
 
         # Auto-populate device from module if module selected without device

@@ -1,11 +1,15 @@
 from datetime import datetime, timezone
 
+from django.apps import apps
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.functions import Lower
 from django.urls import reverse
 from django.utils.translation import gettext as _
 from netbox.models import PrimaryModel
+from utilities.querysets import RestrictedQuerySet
 
 from netbox_lifecycle.constants import (
     CONTRACT_STATUS_ACTIVE,
@@ -13,6 +17,7 @@ from netbox_lifecycle.constants import (
     CONTRACT_STATUS_FUTURE,
     CONTRACT_STATUS_UNSPECIFIED,
 )
+from netbox_lifecycle.utilities.inventory import get_asset_model, visible_assets
 
 __all__ = (
     'SupportContract',
@@ -110,7 +115,26 @@ class SupportContract(PrimaryModel):
         return reverse('plugins:netbox_lifecycle:supportcontract', args=[self.pk])
 
 
+class SupportContractAssignmentQuerySet(RestrictedQuerySet):
+    def restrict(self, user, action='view'):
+        queryset = super().restrict(user, action)
+        # Hide stored asset references until Inventory is enabled again.
+        direct = models.Q(asset_id__isnull=True)
+        if not get_asset_model():
+            return queryset.filter(direct)
+        asset = models.Q(
+            asset_type__app_label='netbox_inventory',
+            asset_type__model='asset',
+            asset_id__in=visible_assets(user),
+        )
+        # A deleted contract leaves a nullable assignment that users can repair.
+        contract = models.Q(contract__isnull=True) | models.Q(contract_id__in=SupportContract.objects.restrict(user))
+        return queryset.filter(direct | (asset & contract))
+
+
 class SupportContractAssignment(PrimaryModel):
+    objects = SupportContractAssignmentQuerySet.as_manager()
+
     contract = models.ForeignKey(
         to='netbox_lifecycle.SupportContract',
         on_delete=models.SET_NULL,
@@ -132,6 +156,21 @@ class SupportContractAssignment(PrimaryModel):
         blank=True,
         related_name='contracts',
     )
+    asset_type = models.ForeignKey(
+        to=ContentType,
+        limit_choices_to={'app_label': 'netbox_inventory', 'model': 'asset'},
+        on_delete=models.PROTECT,
+        related_name='+',
+        blank=True,
+        null=True,
+    )
+    asset_id = models.PositiveBigIntegerField(blank=True, null=True, db_index=True)
+    # A stale content type cannot resolve its model while Inventory is disabled.
+    if apps.is_installed('netbox_inventory'):
+        asset = GenericForeignKey('asset_type', 'asset_id')
+    else:
+        asset = None
+
     module = models.ForeignKey(
         to='dcim.Module',
         on_delete=models.SET_NULL,
@@ -180,6 +219,20 @@ class SupportContractAssignment(PrimaryModel):
         constraints = (
             models.CheckConstraint(
                 condition=(
+                    models.Q(asset_type__isnull=True, asset_id__isnull=True)
+                    | models.Q(
+                        asset_type__isnull=False,
+                        asset_id__isnull=False,
+                        device__isnull=True,
+                        module__isnull=True,
+                        virtual_machine__isnull=True,
+                        license__isnull=True,
+                    )
+                ),
+                name='lifecycle_assignment_asset_exclusive',
+            ),
+            models.CheckConstraint(
+                condition=(
                     models.Q(device__isnull=True, virtual_machine__isnull=False)
                     | models.Q(device__isnull=False, virtual_machine__isnull=True)
                     | models.Q(device__isnull=True, virtual_machine__isnull=True)
@@ -192,6 +245,12 @@ class SupportContractAssignment(PrimaryModel):
         )
 
     def __str__(self):
+        if not self.contract_id:
+            return _('Assignment #{pk}').format(pk=self.pk)
+        if self.asset_id is not None:
+            asset = self.asset
+            label = (asset.serial or asset.asset_tag or asset.name) if asset else None
+            return f'{label or _("Asset")}: {self.contract}'
         if self.module:
             return f'{self.module}: {self.contract.contract_id}'
         if self.license and self.device:
@@ -215,14 +274,14 @@ class SupportContractAssignment(PrimaryModel):
     def end_date(self):
         if self.end:
             return self.end
-        return self.contract.end
+        return self.contract.end if self.contract_id else None
 
     @property
     def status(self):
         today = datetime.now(tz=timezone.utc).date()
 
         # Check if contract starts in the future
-        if self.contract.start and self.contract.start > today:
+        if self.contract_id and self.contract.start and self.contract.start > today:
             return CONTRACT_STATUS_FUTURE
 
         # Use assignment's end_date property (falls back to contract.end)
@@ -234,6 +293,19 @@ class SupportContractAssignment(PrimaryModel):
         return CONTRACT_STATUS_ACTIVE
 
     def clean(self):
+        if self.asset_type_id is not None or self.asset_id is not None:
+            asset_model = get_asset_model()
+            if (
+                not asset_model
+                or not self.asset_id
+                or self.asset_type_id != ContentType.objects.get_for_model(asset_model).pk
+            ):
+                raise ValidationError(_('Select a valid Inventory asset.'))
+            if self.device_id or self.module_id or self.virtual_machine_id or self.license_id:
+                raise ValidationError(_('Select the asset as the only assignment target.'))
+
+        super().clean()
+
         # Mutual exclusivity: device and virtual_machine
         if self.device and self.virtual_machine:
             raise ValidationError(
@@ -250,11 +322,13 @@ class SupportContractAssignment(PrimaryModel):
                 }
             )
 
-        has_hardware = self.device or self.module or self.virtual_machine
+        has_hardware = self.device or self.module or self.virtual_machine or self.asset_id
         has_license = self.license
 
         # Must select something
         if not has_hardware and not has_license:
+            if get_asset_model():
+                raise ValidationError(_('Select a device, module, virtual machine, license assignment, or asset.'))
             raise ValidationError(
                 _('Select a device, module, virtual machine, or license assignment')
             )
@@ -291,11 +365,13 @@ class SupportContractAssignment(PrimaryModel):
                 }
             )
 
-        # Uniqueness check: contract + device + module + virtual_machine + license + sku
+        # Each contract and SKU combination can cover a target only once.
         if (
             SupportContractAssignment.objects.filter(
                 contract=self.contract,
                 device=self.device,
+                asset_type_id=self.asset_type_id,
+                asset_id=self.asset_id,
                 module=self.module,
                 virtual_machine=self.virtual_machine,
                 license=self.license,
