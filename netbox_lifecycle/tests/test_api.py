@@ -5,6 +5,7 @@ from rest_framework import status
 from utilities.testing import APITestCase, APIViewTestCases, create_test_device
 from virtualization.models import Cluster, ClusterType, VirtualMachine
 
+from netbox_lifecycle.utilities.inventory import get_asset_model
 from netbox_lifecycle.models import *
 from netbox_lifecycle.utilities.gfk_mixins import DateFieldMixin
 
@@ -289,6 +290,7 @@ class SupportContractAssignmentTest(APIViewTestCases.APIViewTestCase):
     model = SupportContractAssignment
     view_namespace = "plugins-api:netbox_lifecycle"
     brief_fields = [
+        *(['asset'] if get_asset_model() else []),
         'contract',
         'device',
         'display',

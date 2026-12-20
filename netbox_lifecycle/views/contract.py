@@ -1,3 +1,4 @@
+from netbox.context import current_request
 from netbox.object_actions import AddObject, BulkDelete, BulkEdit, BulkExport
 from extras.ui.panels import TagsPanel, CustomFieldsPanel
 from netbox.views.generic import (
@@ -54,6 +55,7 @@ from netbox_lifecycle.ui import (
     SupportContractPanel,
     SupportContractDatesPanel,
     SupportContractAssignmentPanel,
+    SupportContractAssignmentAssetPanel,
     SupportContractAssignmentDevicePanel,
     SupportContractAssignmentVMPanel,
     SupportContractAssignmentLicensePanel,
@@ -120,9 +122,7 @@ class VendorView(GetRelatedModelsMixin, ObjectView):
     )
 
     def get_extra_context(self, request, instance):
-        assignments = SupportContractAssignment.objects.filter(
-            contract__vendor=instance
-        )
+        assignments = SupportContractAssignment.objects.restrict(request.user, 'view').filter(contract__vendor=instance)
         return {
             'related_models': self.get_related_models(
                 request, instance, extra=[(assignments, 'contract_id')]
@@ -255,13 +255,12 @@ class SupportContractAssignmentsView(ObjectChildrenView):
     filterset = SupportContractAssignmentFilterSet
     tab = ViewTab(
         label='Assignments',
-        badge=lambda obj: SupportContractAssignment.objects.filter(
-            contract=obj
-        ).count(),
+        permission='netbox_lifecycle.view_supportcontractassignment',
+        badge=lambda obj: obj.assignments.restrict(current_request.get().user, 'view').count(),
     )
 
     def get_children(self, request, parent):
-        return self.child_model.objects.filter(contract=parent)
+        return parent.assignments.restrict(request.user, 'view')
 
 
 @register_model_view(SupportContract, 'add', detail=False)
@@ -313,6 +312,7 @@ class SupportContractAssignmentView(ObjectView):
     layout = layout.SimpleLayout(
         left_panels=[
             SupportContractAssignmentPanel(),
+            SupportContractAssignmentAssetPanel(),
             SupportContractAssignmentDevicePanel(),
             SupportContractAssignmentVMPanel(),
             SupportContractAssignmentLicensePanel(),

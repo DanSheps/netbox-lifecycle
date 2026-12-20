@@ -13,6 +13,7 @@ from netbox.graphql.types import PrimaryObjectType
 from virtualization.graphql.types import VirtualMachineType
 
 from netbox_lifecycle import models
+from netbox_lifecycle.utilities.inventory import get_asset_model
 
 from .filters import *
 
@@ -60,13 +61,16 @@ class LicenseType(PrimaryObjectType):
 
 @strawberry_django.type(
     models.SupportContractAssignment,
-    fields='__all__',
+    exclude=['asset_type', 'asset_id'],
     filters=SupportContractAssignmentFilter,
 )
 class SupportContractAssignmentType(PrimaryObjectType):
-    contract: SupportContractType
+    contract: SupportContractType | None
     sku: SupportSKUType | None
     device: DeviceType | None
+    if get_asset_model() is not None:
+        asset_id: strawberry.ID | None
+        asset: Annotated['AssetType', strawberry.lazy('netbox_inventory.graphql.types')] | None
     module: ModuleType | None
     virtual_machine: VirtualMachineType | None
     license: LicenseType | None

@@ -2,6 +2,7 @@ import django_tables2 as tables
 from django.utils.translation import gettext as _
 from netbox.tables import ChoiceFieldColumn, NetBoxTable
 
+from netbox_lifecycle.utilities.inventory import get_asset_model
 from netbox_lifecycle.models import (
     SupportContract,
     SupportContractAssignment,
@@ -87,6 +88,27 @@ class SupportContractAssignmentTable(NetBoxTable):
         verbose_name=_('SKU'),
         linkify=True,
     )
+    if get_asset_model() is not None:
+        asset = tables.Column(verbose_name=_('Asset'), linkify=True, orderable=False)
+        source = tables.Column(
+            verbose_name=_('Source'),
+            accessor='asset',
+            orderable=False,
+            empty_values=(),
+            linkify=lambda value: value.get_absolute_url() if value else None,
+        )
+
+        def render_asset(self, value):
+            return value.serial or value.asset_tag or value.name or str(value.pk)
+
+        def value_asset(self, record):
+            return record.asset_id
+
+        def render_source(self, record):
+            if record.asset_id:
+                return _('Asset')
+            return _('Device') if record.device_id else self.default
+
     device_name = tables.Column(
         verbose_name=_('Device Name'),
         accessor='device__name',
@@ -154,10 +176,12 @@ class SupportContractAssignmentTable(NetBoxTable):
 
     class Meta(NetBoxTable.Meta):
         model = SupportContractAssignment
+        asset_columns = ('asset',) if get_asset_model() is not None else ()
         fields = (
             'pk',
             'contract',
             'sku',
+            *asset_columns,
             'device_name',
             'module_name',
             'virtual_machine_name',
@@ -177,6 +201,7 @@ class SupportContractAssignmentTable(NetBoxTable):
             'pk',
             'contract',
             'sku',
+            *asset_columns,
             'device_name',
             'module_name',
             'virtual_machine_name',

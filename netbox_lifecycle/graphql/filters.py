@@ -5,6 +5,7 @@ import strawberry_django
 from netbox.graphql.filters import PrimaryModelFilter
 
 from netbox_lifecycle import models
+from netbox_lifecycle.utilities.inventory import get_asset_model
 
 __all__ = (
     'HardwareLifecycleFilter',
@@ -58,6 +59,8 @@ class SupportContractAssignmentFilter(PrimaryModelFilter):
         Annotated['DeviceFilter', strawberry.lazy('dcim.graphql.filters')] | None
     ) = strawberry_django.filter_field()
     device_id: strawberry.ID | None = strawberry_django.filter_field()
+    if get_asset_model() is not None:
+        asset_id: strawberry.ID | None = strawberry_django.filter_field()
     virtual_machine: (
         Annotated[
             'VirtualMachineFilter', strawberry.lazy('virtualization.graphql.filters')

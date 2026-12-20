@@ -29,8 +29,10 @@ class NetBoxLifeCycle(PluginConfig):
 
         from dcim.models import DeviceType, ModuleType
         from django.contrib.contenttypes.fields import GenericRelation
+        from django.db.models.signals import pre_delete
 
         from netbox_lifecycle.models import HardwareLifecycle
+        from netbox_lifecycle.utilities.inventory import get_asset_model, protect_asset_assignments
 
         # Add Generic Relations to appropriate models
         GenericRelation(
@@ -47,6 +49,9 @@ class NetBoxLifeCycle(PluginConfig):
             related_name='module_type',
             related_query_name='module_type',
         ).contribute_to_class(ModuleType, 'hardware_lifecycle')
+
+        if asset_model := get_asset_model():
+            pre_delete.connect(protect_asset_assignments, sender=asset_model)
 
 
 config = NetBoxLifeCycle

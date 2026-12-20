@@ -129,7 +129,7 @@ To track support contracts:
 1. Create a Vendor for the party you buy support from (Vendor Support > Vendors).
 2. Optionally create Support SKUs for the support products you purchase (Vendor Support > Support SKUs).
 3. Create a Support Contract for the vendor with its contract ID and start, renewal and end dates (Vendor Support > Support Contracts).
-4. Assign the contract, and optionally a SKU, to devices, modules or virtual machines (Vendor Support > Support Assignments).
+4. Assign the contract, and optionally a SKU, to devices, modules, virtual machines or [NetBox Inventory](https://github.com/ArnesSI/netbox-inventory) assets (Vendor Support > Support Assignments).
 
 To track licenses:
 
